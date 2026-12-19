@@ -200,6 +200,8 @@ proxmox-backup-manager datastore create main /var/lib/proxmox-backup/datastores/
 | `services.proxmox-backup-server.ensurePruneJobs`    | attrsOf (submodule)   | `{ }`                            | Prune jobs to create/update on activation.                   |
 | `services.proxmox-backup-server.ensureVerifyJobs`   | attrsOf (submodule)   | `{ }`                            | Verification jobs to create/update on activation.            |
 | `services.proxmox-backup-server.ensureSyncJobs`     | attrsOf (submodule)   | `{ }`                            | Sync jobs to create/update on activation.                    |
+| `services.proxmox-backup-server.ensureS3Endpoints`  | attrsOf (submodule)   | `{ }`                            | S3 endpoints to create/update on activation.                 |
+| `services.proxmox-backup-server.ensureRemotes`      | attrsOf (submodule)   | `{ }`                            | Remotes to create/update on activation.                      |
 
 ### Custom TLS certificate
 
@@ -257,8 +259,46 @@ Each submodule exposes a few first-class options (`path`/`datastore`,
 attrset for any other PBS flag — keys use the kebab-case spelling PBS expects
 (e.g. `keep-daily`) and map to `--<key> <value>`. The datastore `path` is the
 host path; remember a datastore on the bare root `/` needs the `/hostsys` prefix
-(see [Datastore paths](#datastore-paths)). Remotes are not managed yet, so a
-remote-backed sync job needs its remote created in the GUI first.
+(see [Datastore paths](#datastore-paths)). A datastore's `createSettings` are
+passed only when it is created, for flags PBS refuses on update such as
+`backend` or `reuse-datastore`.
+
+### S3 endpoints and remotes
+
+S3 endpoints and remotes take their credentials from files read when the
+reconcile service runs, so secrets stay out of the Nix store. They are passed to
+`proxmox-backup-manager` as arguments, which local users can see in the process
+list while it runs. A remote whose `passwordFile` is `null` keeps the password
+PBS already stores.
+
+```nix
+services.proxmox-backup-server = {
+  ensureS3Endpoints.offsite = {
+    endpoint = "{{bucket}}.s3.{{region}}.amazonaws.com";
+    region = "eu-central-1";
+    accessKeyFile = "/run/secrets/pbs/s3-access-key";
+    secretKeyFile = "/run/secrets/pbs/s3-secret-key";
+  };
+
+  ensureDatastores.offsite = {
+    path = "/mnt/s3-cache/offsite";   # local cache for the S3 datastore
+    createSettings.backend = "type=s3,client=offsite,bucket=my-pbs-bucket";
+  };
+
+  ensureRemotes.site-b = {
+    host = "pbs2.example.com";
+    authId = "sync@pbs!push";
+    passwordFile = "/run/secrets/pbs/site-b-token";
+    fingerprint = "64:d3:...:9f";
+  };
+
+  ensureSyncJobs.main-push = {
+    datastore = "main";
+    schedule = "hourly";
+    settings = { remote = "site-b"; remote-store = "main"; sync-direction = "push"; };
+  };
+};
+```
 
 ## How it works
 

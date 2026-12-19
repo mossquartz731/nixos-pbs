@@ -79,7 +79,38 @@ pkgs.testers.runNixOSTest {
         datastore = "main";
         schedule = "sun 02:00";
       };
+      ensureS3Endpoints.offsite = {
+        endpoint = "{{bucket}}.s3.{{region}}.example.invalid";
+        region = "test-1";
+        accessKeyFile = "/etc/pbs-test/s3-access-key";
+        secretKeyFile = "/etc/pbs-test/s3-secret-key";
+        settings.path-style = true;
+      };
+      ensureRemotes.self = {
+        host = "localhost";
+        authId = "root@pam";
+        passwordFile = "/etc/pbs-test/root-password";
+        comment = "Loopback remote";
+      };
+      ensureDatastores.copy = {
+        path = "/var/lib/proxmox-backup/datastores/copy";
+        createSettings.comment = "Set only at creation";
+      };
+      ensureSyncJobs.main-push = {
+        datastore = "main";
+        schedule = "hourly";
+        settings = {
+          remote = "self";
+          remote-store = "copy";
+          sync-direction = "push";
+        };
+      };
     };
+
+    # Test-only values; a real deployment points these at its secrets tooling.
+    environment.etc."pbs-test/s3-access-key".text = "test-access-key";
+    environment.etc."pbs-test/s3-secret-key".text = "test-secret-key";
+    environment.etc."pbs-test/root-password".text = rootPassword;
   };
 
   testScript = ''
@@ -100,6 +131,34 @@ pkgs.testers.runNixOSTest {
     with subtest("declarative jobs were created"):
         machine.succeed("proxmox-backup-manager prune-job list | grep -w main-prune")
         machine.succeed("proxmox-backup-manager verify-job list | grep -w main-verify")
+
+    with subtest("declarative S3 endpoint and remote were created"):
+        import json
+        endpoints = json.loads(machine.succeed(
+            "proxmox-backup-manager s3 endpoint list --output-format json"
+        ))
+        offsite = next(e for e in endpoints if e["id"] == "offsite")
+        assert offsite["region"] == "test-1", offsite
+        assert offsite["access-key"] == "test-access-key", offsite
+        remote = json.loads(machine.succeed(
+            "proxmox-backup-manager remote show self --output-format json"
+        ))
+        assert remote["auth-id"] == "root@pam", remote
+        machine.succeed("proxmox-backup-manager sync-job list | grep -w main-push")
+        copy = json.loads(machine.succeed(
+            "proxmox-backup-manager datastore show copy --output-format json"
+        ))
+        assert copy.get("comment") == "Set only at creation", copy
+        # Secret values are read from files at run time, never stored in the script.
+        machine.fail("grep -rq test-secret-key /nix/store/*-proxmox-backup-setup/")
+
+    with subtest("a second reconcile updates in place"):
+        machine.succeed("systemctl restart proxmox-backup-setup.service")
+        machine.succeed("proxmox-backup-manager remote show self")
+        copy = json.loads(machine.succeed(
+            "proxmox-backup-manager datastore show copy --output-format json"
+        ))
+        assert copy.get("comment") == "Set only at creation", copy
 
     with subtest("custom TLS certificate is served"):
         subject = machine.succeed(
