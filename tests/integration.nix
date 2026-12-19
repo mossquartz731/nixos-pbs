@@ -100,7 +100,7 @@ pkgs.testers.runNixOSTest {
         {
           path = "/datastore/copy";
           role = "DatastoreAudit";
-          authId = "root@pam";
+          authId = "audit@pbs";
         }
       ];
       ensureSyncJobs.main-push = {
@@ -118,6 +118,12 @@ pkgs.testers.runNixOSTest {
     environment.etc."pbs-test/s3-access-key".text = "test-access-key";
     environment.etc."pbs-test/s3-secret-key".text = "test-secret-key";
     environment.etc."pbs-test/root-password".text = rootPassword;
+
+    # The module grants roles but does not create users; make the grant's user first.
+    systemd.services.proxmox-backup-setup = {
+      path = [ pkgs.proxmox-backup-server-fhs ];
+      preStart = "proxmox-backup-manager user show audit@pbs || proxmox-backup-manager user create audit@pbs";
+    };
   };
 
   testScript = ''
@@ -159,7 +165,7 @@ pkgs.testers.runNixOSTest {
         assert copy.get("comment") == "Set only at creation", copy
         acl = json.loads(machine.succeed("proxmox-backup-manager acl list --output-format json"))
         assert any(
-            a["path"] == "/datastore/copy" and a["roleid"] == "DatastoreAudit" and a["ugid"] == "root@pam"
+            a["path"] == "/datastore/copy" and a["roleid"] == "DatastoreAudit" and a["ugid"] == "audit@pbs"
             for a in acl
         ), acl
         # Secret values are read from files at run time, never stored in the script.
