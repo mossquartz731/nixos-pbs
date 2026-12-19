@@ -151,7 +151,8 @@ pkgs.testers.runNixOSTest {
             "proxmox-backup-manager remote show self --output-format json"
         ))
         assert remote["auth-id"] == "root@pam", remote
-        machine.succeed("proxmox-backup-manager sync-job list | grep -w main-push")
+        # `sync-job list` shows pull jobs unless asked for the other direction.
+        machine.succeed("proxmox-backup-manager sync-job list --sync-direction push | grep -w main-push")
         copy = json.loads(machine.succeed(
             "proxmox-backup-manager datastore show copy --output-format json"
         ))
