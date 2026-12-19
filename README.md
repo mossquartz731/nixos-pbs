@@ -262,15 +262,21 @@ attrset for any other PBS flag — keys use the kebab-case spelling PBS expects
 host path; remember a datastore on the bare root `/` needs the `/hostsys` prefix
 (see [Datastore paths](#datastore-paths)). A datastore's `createSettings` are
 passed only when it is created, for flags PBS refuses on update such as
-`backend` or `reuse-datastore`.
+`backend` or `reuse-datastore`. Set `requiresMount` on a datastore whose
+disk may be missing; the reconcile then skips it rather than creating it on
+the root filesystem.
+
+Each declared resource is reconciled on its own: one that fails, such as an
+unreachable S3 endpoint, does not stop the rest. The setup service still fails
+at the end and lists what it could not reconcile.
 
 ### S3 endpoints and remotes
 
 S3 endpoints and remotes take their credentials from files read when the
-reconcile service runs, so secrets stay out of the Nix store. They are passed to
-`proxmox-backup-manager` as arguments, which local users can see in the process
-list while it runs. A remote whose `passwordFile` is `null` keeps the password
-PBS already stores.
+reconcile service runs, so secrets stay out of the Nix store and off command
+lines. The resource is created with a placeholder, then the value is written
+into its section of `s3.cfg` or `remote.cfg` under PBS's config lock. A remote
+whose `passwordFile` is `null` keeps the password PBS already stores.
 
 ```nix
 services.proxmox-backup-server = {

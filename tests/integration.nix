@@ -96,6 +96,11 @@ pkgs.testers.runNixOSTest {
         path = "/var/lib/proxmox-backup/datastores/copy";
         createSettings.comment = "Set only at creation";
       };
+      # Its disk is never mounted: the reconcile must skip it and still do the rest.
+      ensureDatastores.unmounted = {
+        path = "/mnt/absent/unmounted";
+        requiresMount = "/mnt/absent";
+      };
       ensureAcl = [
         {
           path = "/datastore/copy";
@@ -132,8 +137,14 @@ pkgs.testers.runNixOSTest {
     # Daemons up and declarative reconcile finished (oneshot + RemainAfterExit).
     machine.wait_for_unit("proxmox-backup.service")
     machine.wait_for_unit("proxmox-backup-proxy.service")
-    machine.wait_for_unit("proxmox-backup-setup.service")
+    # The unmounted datastore makes the reconcile fail after doing everything else.
+    machine.wait_until_succeeds("systemctl show -P ActiveState proxmox-backup-setup.service | grep -qx failed")
     machine.wait_for_open_port(8007)
+
+    with subtest("a resource that cannot be reconciled does not stop the others"):
+        machine.succeed("journalctl -u proxmox-backup-setup.service | grep -q 'Not reconciled: datastore unmounted'")
+        machine.fail("proxmox-backup-manager datastore show unmounted")
+        machine.fail("test -e /mnt/absent/unmounted")
 
     with subtest("declarative datastore was created"):
         machine.succeed("proxmox-backup-manager datastore list | grep -w main")
@@ -144,7 +155,7 @@ pkgs.testers.runNixOSTest {
         machine.succeed("proxmox-backup-manager verify-job list | grep -w main-verify")
 
     with subtest("declarative S3 endpoint and remote were created"):
-        import json
+        import base64, json
         endpoints = json.loads(machine.succeed(
             "proxmox-backup-manager s3 endpoint list --output-format json"
         ))
@@ -168,9 +179,13 @@ pkgs.testers.runNixOSTest {
         ), acl
         # Secret values are read from files at run time, never stored in the script.
         machine.fail("grep -rq test-secret-key /nix/store/*-proxmox-backup-setup/")
+        # They reach PBS's config without a command line: no reconcile process ever had them as arguments.
+        machine.succeed("grep -qxP '\\tsecret-key test-secret-key' /etc/proxmox-backup/s3.cfg")
+        machine.succeed(f"grep -qxP '\\tpassword {base64.b64encode(root_password.encode()).decode()}' /etc/proxmox-backup/remote.cfg")
+        machine.fail("journalctl -b -o verbose | grep -q -e test-secret-key -e test-password")
 
     with subtest("a second reconcile updates in place"):
-        machine.succeed("systemctl restart proxmox-backup-setup.service")
+        machine.fail("systemctl restart proxmox-backup-setup.service")
         machine.succeed("proxmox-backup-manager remote show self")
         copy = json.loads(machine.succeed(
             "proxmox-backup-manager datastore show copy --output-format json"

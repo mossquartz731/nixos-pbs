@@ -75,6 +75,16 @@ let
         description = "Garbage-collection schedule (systemd calendar event), e.g. `daily`.";
       };
       settings = settingsOption;
+      requiresMount = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/mnt/s3-cache";
+        description = ''
+          Mount point that must be mounted before this datastore is reconciled,
+          so a missing disk never leaves the datastore on the root filesystem.
+          The other declared resources are still reconciled.
+        '';
+      };
       createSettings = lib.mkOption {
         type = settingsType;
         default = { };
@@ -210,9 +220,14 @@ let
   # Ensure-and-update: create the resource if `show` fails, otherwise update it to
   # match. PBS `update` is idempotent, so re-running is a no-op when nothing drifted.
   #
-  # `secretFlags` maps a flag to a file read at run time. `createOnlyFlags` are
-  # passed to `create` alone. `exists` overrides the `show` check for resources
-  # without a `show` subcommand.
+  # `createOnlyFlags` are passed to `create` alone. `exists` overrides the `show`
+  # check for resources without a `show` subcommand. `secrets` never reach a
+  # command line: `create` gets a placeholder, then `set_secret` writes the value
+  # from its file into the section, under PBS's own config lock.
+  #
+  # Each block runs in its own subshell, so one failing resource (an unreachable
+  # S3 endpoint, a missing secret file) does not stop the others; the service
+  # still fails at the end and names it.
   mkBlock =
     {
       kind,
@@ -220,30 +235,58 @@ let
       positional,
       flags,
       createOnlyFlags ? { },
-      secretFlags ? { },
+      secrets ? [ ],
+      requiresMount ? null,
       exists ? "proxmox-backup-manager ${kind} show ${lib.escapeShellArg id} >/dev/null 2>&1",
     }:
     let
       idArg = lib.escapeShellArg id;
-      secretVar = flag: "secret_" + lib.replaceStrings [ "-" ] [ "_" ] flag;
-      # A plain assignment, unlike an argument, stops the script when the file is unreadable.
-      readSecrets = lib.concatStrings (
-        lib.mapAttrsToList (flag: file: "${secretVar flag}=$(< ${lib.escapeShellArg file})\n") secretFlags
-      );
-      secretArgs = lib.concatStrings (
-        lib.mapAttrsToList (flag: _: " --${flag} \"\$${secretVar flag}\"") secretFlags
-      );
+      placeholders = lib.listToAttrs (map (s: lib.nameValuePair s.key "unset") secrets);
+      setSecrets = lib.concatMapStrings (
+        s:
+        "set_secret ${lib.escapeShellArgs [
+          s.config
+          "${s.section}: ${id}"
+          s.key
+          s.file
+          s.encoding
+        ]}\n"
+      ) secrets;
+      mountCheck = lib.optionalString (requiresMount != null) ''
+        if ! mountpoint -q ${lib.escapeShellArg requiresMount}; then
+          echo "  ${requiresMount} is not mounted" >&2
+          exit 1
+        fi
+      '';
     in
     ''
-      ${readSecrets}args=( ${renderArgs flags} )
-      if ${exists}; then
-        echo "  update ${kind} ${id}"
-        proxmox-backup-manager ${kind} update ${idArg} "''${args[@]}"${secretArgs}
-      else
-        echo "  create ${kind} ${id}"
-        proxmox-backup-manager ${kind} create ${positional} "''${args[@]}" ${renderArgs createOnlyFlags}${secretArgs}
-      fi
+      set +e
+      (
+        set -e
+        ${mountCheck}args=( ${renderArgs flags} )
+        if ${exists}; then
+          echo "  update ${kind} ${id}"
+          proxmox-backup-manager ${kind} update ${idArg} "''${args[@]}"
+        else
+          echo "  create ${kind} ${id}"
+          proxmox-backup-manager ${kind} create ${positional} "''${args[@]}" ${renderArgs (createOnlyFlags // placeholders)}
+        fi
+        ${setSecrets}
+      )
+      rc=$?
+      set -e
+      if [ "$rc" -ne 0 ]; then failed+=(${lib.escapeShellArg "${kind} ${id}"}); fi
     '';
+
+  # Files and lock paths of the section configs that hold secrets.
+  s3Config = {
+    config = "/etc/proxmox-backup/s3.cfg";
+    section = "s3-endpoint";
+  };
+  remoteConfig = {
+    config = "/etc/proxmox-backup/remote.cfg";
+    section = "remote";
+  };
 
   s3EndpointBlocks = lib.mapAttrsToList (
     name: e:
@@ -257,10 +300,24 @@ let
         region = e.region;
       }
       // e.settings;
-      secretFlags = {
-        "access-key" = e.accessKeyFile;
-        "secret-key" = e.secretKeyFile;
-      };
+      secrets = [
+        (
+          s3Config
+          // {
+            key = "access-key";
+            file = e.accessKeyFile;
+            encoding = "plain";
+          }
+        )
+        (
+          s3Config
+          // {
+            key = "secret-key";
+            file = e.secretKeyFile;
+            encoding = "plain";
+          }
+        )
+      ];
     }
   ) cfg.ensureS3Endpoints;
 
@@ -277,7 +334,15 @@ let
         comment = r.comment;
       }
       // r.settings;
-      secretFlags = lib.optionalAttrs (r.passwordFile != null) { password = r.passwordFile; };
+      # remote.cfg stores the password base64-encoded.
+      secrets = lib.optional (r.passwordFile != null) (
+        remoteConfig
+        // {
+          key = "password";
+          file = r.passwordFile;
+          encoding = "base64";
+        }
+      );
     }
   ) cfg.ensureRemotes;
 
@@ -293,6 +358,7 @@ let
       }
       // d.settings;
       createOnlyFlags = d.createSettings;
+      inherit (d) requiresMount;
     }
   ) cfg.ensureDatastores;
 
@@ -319,7 +385,9 @@ let
     a:
     ''
       echo "  acl ${a.path} ${a.role} ${a.authId}"
-      proxmox-backup-manager acl update ${lib.escapeShellArg a.path} ${lib.escapeShellArg a.role} --auth-id ${lib.escapeShellArg a.authId} --propagate ${lib.boolToString a.propagate}
+      if ! proxmox-backup-manager acl update ${lib.escapeShellArg a.path} ${lib.escapeShellArg a.role} --auth-id ${lib.escapeShellArg a.authId} --propagate ${lib.boolToString a.propagate}; then
+        failed+=(${lib.escapeShellArg "acl ${a.path} ${a.authId}"})
+      fi
     ''
   ) cfg.ensureAcl;
 
@@ -341,6 +409,9 @@ let
     runtimeInputs = [
       package
       pkgs.jq
+      pkgs.gawk
+      pkgs.coreutils
+      pkgs.util-linux
     ];
     text = ''
       # The API daemon (proxmox-backup.service) sends sd_notify(READY) before this
@@ -352,7 +423,37 @@ let
         sleep 1
       done
 
+      # set_secret CONFIG SECTION KEY FILE ENCODING: replace KEY in SECTION with the
+      # contents of FILE. The value travels through the environment to awk and the
+      # file is rewritten in place, so it keeps PBS's owner and mode.
+      set_secret() {
+        local config=$1 section=$2 key=$3 file=$4 encoding=$5 value tmp lock fd
+        value=$(< "$file")
+        if [ "$encoding" = base64 ]; then
+          value=$(printf '%s' "$value" | base64 -w0)
+        fi
+        lock="$(dirname "$config")/.$(basename "$config" .cfg).lck"
+        tmp=$(mktemp)
+        exec {fd}>>"$lock"
+        flock "$fd"
+        PBS_SECRET="$value" awk -v section="$section" -v key="$key" '
+          /^[^ \t]/ { inside = ($0 == section) }
+          inside && $1 == key { print "\t" key " " ENVIRON["PBS_SECRET"]; found = 1; next }
+          { print }
+          END { if (!found) exit 3 }
+        ' "$config" > "$tmp"
+        cat "$tmp" > "$config"
+        exec {fd}>&-
+        rm -f "$tmp"
+      }
+
+      failed=()
       ${lib.concatStringsSep "\n" reconcileBlocks}
+
+      if [ "''${#failed[@]}" -ne 0 ]; then
+        printf 'Not reconciled: %s\n' "''${failed[@]}" >&2
+        exit 1
+      fi
     '';
   };
 
