@@ -314,12 +314,22 @@ let
       }
     ) jobs;
 
+  # `acl update` adds or replaces one entry, so re-running is a no-op.
+  aclBlocks = map (
+    a:
+    ''
+      echo "  acl ${a.path} ${a.role} ${a.authId}"
+      proxmox-backup-manager acl update ${lib.escapeShellArg a.path} ${lib.escapeShellArg a.role} --auth-id ${lib.escapeShellArg a.authId} --propagate ${lib.boolToString a.propagate}
+    ''
+  ) cfg.ensureAcl;
+
   # S3 endpoints and remotes first (datastores and sync jobs reference them),
-  # then datastores, then the job types.
+  # then datastores, grants on them, then the job types.
   reconcileBlocks =
     s3EndpointBlocks
     ++ remoteBlocks
     ++ datastoreBlocks
+    ++ aclBlocks
     ++ mkJobBlocks "prune-job" cfg.ensurePruneJobs
     ++ mkJobBlocks "verify-job" cfg.ensureVerifyJobs
     ++ mkJobBlocks "sync-job" cfg.ensureSyncJobs;
@@ -504,6 +514,40 @@ in
         }
       '';
       description = "Remotes to reconcile on activation (`proxmox-backup-manager remote`).";
+    };
+
+    ensureAcl = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.submodule {
+          options = {
+            path = lib.mkOption {
+              type = lib.types.str;
+              example = "/datastore/main";
+              description = "ACL path.";
+            };
+            role = lib.mkOption {
+              type = lib.types.str;
+              example = "DatastoreBackup";
+              description = "Role granted on the path.";
+            };
+            authId = lib.mkOption {
+              type = lib.types.str;
+              example = "sync@pbs!push";
+              description = "User or API token receiving the role.";
+            };
+            propagate = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = "Whether the grant applies below the path.";
+            };
+          };
+        }
+      );
+      default = [ ];
+      description = ''
+        Grants to add on activation (`proxmox-backup-manager acl update`). Grants
+        that are not declared are left in place. The user or token must exist.
+      '';
     };
   };
 

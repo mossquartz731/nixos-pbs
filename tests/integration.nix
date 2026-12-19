@@ -96,6 +96,13 @@ pkgs.testers.runNixOSTest {
         path = "/var/lib/proxmox-backup/datastores/copy";
         createSettings.comment = "Set only at creation";
       };
+      ensureAcl = [
+        {
+          path = "/datastore/copy";
+          role = "DatastoreAudit";
+          authId = "root@pam";
+        }
+      ];
       ensureSyncJobs.main-push = {
         datastore = "main";
         schedule = "hourly";
@@ -149,6 +156,11 @@ pkgs.testers.runNixOSTest {
             "proxmox-backup-manager datastore show copy --output-format json"
         ))
         assert copy.get("comment") == "Set only at creation", copy
+        acl = json.loads(machine.succeed("proxmox-backup-manager acl list --output-format json"))
+        assert any(
+            a["path"] == "/datastore/copy" and a["roleid"] == "DatastoreAudit" and a["ugid"] == "root@pam"
+            for a in acl
+        ), acl
         # Secret values are read from files at run time, never stored in the script.
         machine.fail("grep -rq test-secret-key /nix/store/*-proxmox-backup-setup/")
 

@@ -202,6 +202,7 @@ proxmox-backup-manager datastore create main /var/lib/proxmox-backup/datastores/
 | `services.proxmox-backup-server.ensureSyncJobs`     | attrsOf (submodule)   | `{ }`                            | Sync jobs to create/update on activation.                    |
 | `services.proxmox-backup-server.ensureS3Endpoints`  | attrsOf (submodule)   | `{ }`                            | S3 endpoints to create/update on activation.                 |
 | `services.proxmox-backup-server.ensureRemotes`      | attrsOf (submodule)   | `{ }`                            | Remotes to create/update on activation.                      |
+| `services.proxmox-backup-server.ensureAcl`          | listOf (submodule)    | `[ ]`                            | Grants to add on activation; undeclared grants stay.         |
 
 ### Custom TLS certificate
 
