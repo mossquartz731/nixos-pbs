@@ -121,7 +121,7 @@ pkgs.testers.runNixOSTest {
 
     # The module grants roles but does not create users; make the grant's user first.
     systemd.services.proxmox-backup-setup.preStart =
-      "PATH=/run/current-system/sw/bin; proxmox-backup-manager user show audit@pbs || proxmox-backup-manager user create audit@pbs";
+      "PATH=/run/current-system/sw/bin; proxmox-backup-manager user list | grep -q audit@pbs || proxmox-backup-manager user create audit@pbs";
   };
 
   testScript = ''
