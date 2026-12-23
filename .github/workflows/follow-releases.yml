@@ -44,14 +44,14 @@ jobs:
           name: homelab-packages
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      # The updateScript rewrites sources.json and Cargo.lock whole, so a
-      # conflict in only those two files is resolved by regenerating them.
+      # This fork locks stable nixpkgs independently. Only the PBS inputs are regenerated.
       - name: Merge upstream
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch https://github.com/AWildLeon/nixos-pbs.git main
           if ! git merge --no-edit FETCH_HEAD; then
+            git restore --source=HEAD --staged --worktree -- flake.lock
             generated="pkgs/proxmox-backup-server/Cargo.lock pkgs/proxmox-backup-server/sources.json"
             for path in $(git diff --name-only --diff-filter=U); do
               case " $generated " in *" $path "*) git checkout --theirs -- "$path" && git add "$path" ;; *) exit 1 ;; esac
@@ -61,10 +61,8 @@ jobs:
 
       - name: Run the port's updateScript
         run: |
-          nix shell --inputs-from . nixpkgs#{bash,curl,cacert,gzip,jq,dpkg,git,cargo,nix-prefetch-git} \
-            -c bash -euo pipefail pkgs/proxmox-backup-server/update.sh
+          nix run --no-write-lock-file .#update
           version="$(jq -r .version pkgs/proxmox-backup-server/sources.json)"
-          sed -i -E "s/\*\*PBS [0-9.]+\*\*/**PBS ${version}**/" README.md
           git add -A
           git diff --cached --quiet || git commit -m "Update PBS to ${version}"
 
