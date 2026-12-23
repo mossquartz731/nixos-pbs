@@ -1,5 +1,5 @@
 {
-  description = "Experimental native Nix package/module for Proxmox Backup Server";
+  description = "Native Nix package/module for Proxmox Backup Server";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
@@ -43,6 +43,25 @@
           default = pkgs.proxmox-backup-server-fhs;
           proxmox-backup-server = pkgs.proxmox-backup-server;
           proxmox-backup-server-fhs = pkgs.proxmox-backup-server-fhs;
+        }
+      );
+
+      # Refreshes pkgs/proxmox-backup-server/{sources.json,Cargo.lock} to the
+      # newest released PBS. Run from the repo root: nix run .#update
+      apps = forAllSystems (
+        system:
+        let
+          pkgs = import nixpkgs {
+            inherit system;
+            overlays = [ self.overlays.default ];
+          };
+        in
+        {
+          update = {
+            type = "app";
+            program = pkgs.proxmox-backup-server.passthru.updateScript;
+            meta.description = "Update the pinned Proxmox Backup Server sources and Cargo.lock";
+          };
         }
       );
 
