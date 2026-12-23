@@ -44,8 +44,9 @@ jobs:
           name: homelab-packages
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      # This fork locks stable nixpkgs independently. Only the PBS inputs are regenerated.
+      # Manual builds must test and cache the selected Git revision. PBS embeds it in the package.
       - name: Merge upstream
+        if: github.event_name == 'schedule'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -60,6 +61,7 @@ jobs:
           fi
 
       - name: Run the port's updateScript
+        if: github.event_name == 'schedule'
         run: |
           nix run --no-write-lock-file .#update
           version="$(jq -r .version pkgs/proxmox-backup-server/sources.json)"
