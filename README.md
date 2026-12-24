@@ -142,6 +142,9 @@ All options live under `services.proxmox-backup-server`.
 | `ensurePruneJobs`   | attrs of submodules | `{ }`                            | Prune jobs to create/update on activation.             |
 | `ensureVerifyJobs`  | attrs of submodules | `{ }`                            | Verification jobs to create/update on activation.      |
 | `ensureSyncJobs`    | attrs of submodules | `{ }`                            | Sync jobs to create/update on activation.              |
+| `ensureS3Endpoints` | attrs of submodules | `{ }`                            | S3 endpoints to create/update on activation.           |
+| `ensureRemotes`     | attrs of submodules | `{ }`                            | Remotes to create/update on activation.                |
+| `ensureAcl`         | list of submodules  | `[ ]`                            | Add grants on activation. Undeclared grants stay.      |
 
 The module creates the `proxmox-backup-server` user and group, the state, cache and log
 directories, PAM integration, the `proxmox-backup` and `proxmox-backup-proxy` systemd units,
@@ -183,9 +186,54 @@ Each submodule has a few first-class options (`path` / `datastore`, `comment`,
 other PBS flag. Keys use PBS's kebab-case spelling (`keep-daily`) and map to
 `--<key> <value>`.
 
-Remotes are not managed yet. A sync job that pulls from a remote needs that remote created
-in the UI first. If a job references a datastore not declared in `ensureDatastores`, you get
+If a job references a datastore not declared in `ensureDatastores`, you get
 an evaluation warning and the datastore is assumed to be managed externally.
+
+A datastore's `createSettings` are passed only when it is created, for flags PBS refuses on update such as
+`backend` or `reuse-datastore`. Set `requiresMount` on a datastore whose
+disk may be missing; the reconcile then skips it rather than creating it on
+the root filesystem.
+
+Each declared resource is reconciled on its own: one that fails, such as an
+unreachable S3 endpoint, does not stop the rest. The setup service still fails
+at the end and lists what it could not reconcile.
+
+### S3 endpoints and remotes
+
+S3 endpoints and remotes take their credentials from files read when the
+reconcile service runs, so secrets stay out of the Nix store and off command
+lines. The resource is created with a placeholder, then the value is written
+into its section of `s3.cfg` or `remote.cfg` under PBS's config lock. A remote
+whose `passwordFile` is `null` keeps the password PBS already stores.
+
+```nix
+services.proxmox-backup-server = {
+  ensureS3Endpoints.offsite = {
+    endpoint = "{{bucket}}.s3.{{region}}.amazonaws.com";
+    region = "eu-central-1";
+    accessKeyFile = "/run/secrets/pbs/s3-access-key";
+    secretKeyFile = "/run/secrets/pbs/s3-secret-key";
+  };
+
+  ensureDatastores.offsite = {
+    path = "/mnt/s3-cache/offsite";   # local cache for the S3 datastore
+    createSettings.backend = "type=s3,client=offsite,bucket=my-pbs-bucket";
+  };
+
+  ensureRemotes.site-b = {
+    host = "pbs2.example.com";
+    authId = "sync@pbs!push";
+    passwordFile = "/run/secrets/pbs/site-b-token";
+    fingerprint = "64:d3:...:9f";
+  };
+
+  ensureSyncJobs.main-push = {
+    datastore = "main";
+    schedule = "hourly";
+    settings = { remote = "site-b"; remote-store = "main"; sync-direction = "push"; };
+  };
+};
+```
 
 ### Custom TLS certificate
 

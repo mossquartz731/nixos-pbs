@@ -75,6 +75,95 @@ let
         description = "Garbage-collection schedule (systemd calendar event), e.g. `daily`.";
       };
       settings = settingsOption;
+      requiresMount = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/mnt/s3-cache";
+        description = ''
+          Mount point that must be mounted before this datastore is reconciled,
+          so a missing disk never leaves the datastore on the root filesystem.
+          The other declared resources are still reconciled.
+        '';
+      };
+      createSettings = lib.mkOption {
+        type = settingsType;
+        default = { };
+        example = {
+          backend = "type=s3,client=offsite,bucket=my-pbs-bucket";
+        };
+        description = ''
+          Options passed only when the datastore is created, for flags PBS
+          refuses on update, such as `backend` or `reuse-datastore`.
+        '';
+      };
+    };
+  };
+
+  # Secret values are read from files when the reconcile service runs, so they
+  # never enter the Nix store. They are passed as command-line arguments, which
+  # local users can see in the process list while the command runs.
+  secretFileType = lib.types.str;
+
+  s3EndpointModule = lib.types.submodule {
+    options = {
+      endpoint = lib.mkOption {
+        type = lib.types.str;
+        example = "{{bucket}}.s3.{{region}}.amazonaws.com";
+        description = "S3 endpoint host; PBS expands `{{bucket}}` and `{{region}}`.";
+      };
+      region = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "eu-central-1";
+        description = "Region to access the object store.";
+      };
+      accessKeyFile = lib.mkOption {
+        type = secretFileType;
+        example = "/run/secrets/pbs/s3-access-key";
+        description = "File holding the S3 access key ID.";
+      };
+      secretKeyFile = lib.mkOption {
+        type = secretFileType;
+        example = "/run/secrets/pbs/s3-secret-key";
+        description = "File holding the S3 secret key.";
+      };
+      settings = settingsOption;
+    };
+  };
+
+  remoteModule = lib.types.submodule {
+    options = {
+      host = lib.mkOption {
+        type = lib.types.str;
+        example = "pbs2.example.com";
+        description = "Remote host name or address.";
+      };
+      authId = lib.mkOption {
+        type = lib.types.str;
+        example = "sync@pbs!push";
+        description = "User or API token ID used on the remote.";
+      };
+      passwordFile = lib.mkOption {
+        type = lib.types.nullOr secretFileType;
+        default = null;
+        example = "/run/secrets/pbs/remote-token";
+        description = ''
+          File holding the password or API token secret. When `null`, an
+          existing remote keeps its stored password and a missing remote fails
+          the reconcile, since PBS cannot create one without it.
+        '';
+      };
+      fingerprint = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "SHA-256 fingerprint of the remote's TLS certificate.";
+      };
+      comment = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional description shown in the UI.";
+      };
+      settings = settingsOption;
     };
   };
 
@@ -130,27 +219,132 @@ let
 
   # Ensure-and-update: create the resource if `show` fails, otherwise update it to
   # match. PBS `update` is idempotent, so re-running is a no-op when nothing drifted.
+  #
+  # `createOnlyFlags` are passed to `create` alone. `exists` overrides the `show`
+  # check for resources without a `show` subcommand. `secrets` never reach a
+  # command line: `create` gets a placeholder, then `set_secret` writes the value
+  # from its file into the section, under PBS's own config lock.
+  #
+  # Each block runs in its own subshell, so one failing resource (an unreachable
+  # S3 endpoint, a missing secret file) does not stop the others; the service
+  # still fails at the end and names it.
   mkBlock =
     {
       kind,
       id,
       positional,
       flags,
+      createOnlyFlags ? { },
+      secrets ? [ ],
+      requiresMount ? null,
+      exists ? "proxmox-backup-manager ${kind} show ${lib.escapeShellArg id} >/dev/null 2>&1",
     }:
     let
       idArg = lib.escapeShellArg id;
-      argsStr = renderArgs flags;
+      placeholders = lib.listToAttrs (map (s: lib.nameValuePair s.key "unset") secrets);
+      setSecrets = lib.concatMapStrings (
+        s:
+        "set_secret ${lib.escapeShellArgs [
+          s.config
+          "${s.section}: ${id}"
+          s.key
+          s.file
+          s.encoding
+        ]}\n"
+      ) secrets;
+      mountCheck = lib.optionalString (requiresMount != null) ''
+        if ! mountpoint -q ${lib.escapeShellArg requiresMount}; then
+          echo "  ${requiresMount} is not mounted" >&2
+          exit 1
+        fi
+      '';
     in
     ''
-      args=( ${argsStr} )
-      if proxmox-backup-manager ${kind} show ${idArg} >/dev/null 2>&1; then
-        echo "  update ${kind} ${id}"
-        proxmox-backup-manager ${kind} update ${idArg} "''${args[@]}"
-      else
-        echo "  create ${kind} ${id}"
-        proxmox-backup-manager ${kind} create ${positional} "''${args[@]}"
-      fi
+      set +e
+      (
+        set -e
+        ${mountCheck}args=( ${renderArgs flags} )
+        if ${exists}; then
+          echo "  update ${kind} ${id}"
+          proxmox-backup-manager ${kind} update ${idArg} "''${args[@]}"
+        else
+          echo "  create ${kind} ${id}"
+          proxmox-backup-manager ${kind} create ${positional} "''${args[@]}" ${renderArgs (createOnlyFlags // placeholders)}
+        fi
+        ${setSecrets}
+      )
+      rc=$?
+      set -e
+      if [ "$rc" -ne 0 ]; then failed+=(${lib.escapeShellArg "${kind} ${id}"}); fi
     '';
+
+  # Files and lock paths of the section configs that hold secrets.
+  s3Config = {
+    config = "/etc/proxmox-backup/s3.cfg";
+    section = "s3-endpoint";
+  };
+  remoteConfig = {
+    config = "/etc/proxmox-backup/remote.cfg";
+    section = "remote";
+  };
+
+  s3EndpointBlocks = lib.mapAttrsToList (
+    name: e:
+    mkBlock {
+      kind = "s3 endpoint";
+      id = name;
+      positional = lib.escapeShellArg name;
+      exists = "proxmox-backup-manager s3 endpoint list --output-format json | jq -e --arg id ${lib.escapeShellArg name} 'any(.[]; .id == $id)' >/dev/null";
+      flags = {
+        endpoint = e.endpoint;
+        region = e.region;
+      }
+      // e.settings;
+      secrets = [
+        (
+          s3Config
+          // {
+            key = "access-key";
+            file = e.accessKeyFile;
+            encoding = "plain";
+          }
+        )
+        (
+          s3Config
+          // {
+            key = "secret-key";
+            file = e.secretKeyFile;
+            encoding = "plain";
+          }
+        )
+      ];
+    }
+  ) cfg.ensureS3Endpoints;
+
+  remoteBlocks = lib.mapAttrsToList (
+    name: r:
+    mkBlock {
+      kind = "remote";
+      id = name;
+      positional = lib.escapeShellArg name;
+      flags = {
+        host = r.host;
+        "auth-id" = r.authId;
+        fingerprint = r.fingerprint;
+        comment = r.comment;
+      }
+      // r.settings;
+      # remote.cfg stores the password base64-encoded.
+      secrets = lib.optional (r.passwordFile != null) (
+        remoteConfig
+        // {
+          key = "password";
+          file = r.passwordFile;
+          encoding = "base64";
+        }
+      );
+    }
+  ) cfg.ensureRemotes;
 
   datastoreBlocks = lib.mapAttrsToList (
     name: d:
@@ -163,6 +357,8 @@ let
         "gc-schedule" = d.gcSchedule;
       }
       // d.settings;
+      createOnlyFlags = d.createSettings;
+      inherit (d) requiresMount;
     }
   ) cfg.ensureDatastores;
 
@@ -184,9 +380,24 @@ let
       }
     ) jobs;
 
-  # Datastores first (jobs reference them), then the job types.
+  # `acl update` adds or replaces one entry, so re-running is a no-op.
+  aclBlocks = map (
+    a:
+    ''
+      echo "  acl ${a.path} ${a.role} ${a.authId}"
+      if ! proxmox-backup-manager acl update ${lib.escapeShellArg a.path} ${lib.escapeShellArg a.role} --auth-id ${lib.escapeShellArg a.authId} --propagate ${lib.boolToString a.propagate}; then
+        failed+=(${lib.escapeShellArg "acl ${a.path} ${a.authId}"})
+      fi
+    ''
+  ) cfg.ensureAcl;
+
+  # S3 endpoints and remotes first (datastores and sync jobs reference them),
+  # then datastores, grants on them, then the job types.
   reconcileBlocks =
-    datastoreBlocks
+    s3EndpointBlocks
+    ++ remoteBlocks
+    ++ datastoreBlocks
+    ++ aclBlocks
     ++ mkJobBlocks "prune-job" cfg.ensurePruneJobs
     ++ mkJobBlocks "verify-job" cfg.ensureVerifyJobs
     ++ mkJobBlocks "sync-job" cfg.ensureSyncJobs;
@@ -195,7 +406,13 @@ let
 
   reconcileScript = pkgs.writeShellApplication {
     name = "proxmox-backup-setup";
-    runtimeInputs = [ package ];
+    runtimeInputs = [
+      package
+      pkgs.jq
+      pkgs.gawk
+      pkgs.coreutils
+      pkgs.util-linux
+    ];
     text = ''
       # The API daemon (proxmox-backup.service) sends sd_notify(READY) before this
       # oneshot runs, but give it a few retries in case it is still warming up.
@@ -206,7 +423,37 @@ let
         sleep 1
       done
 
+      # set_secret CONFIG SECTION KEY FILE ENCODING: replace KEY in SECTION with the
+      # contents of FILE. The value travels through the environment to awk and the
+      # file is rewritten in place, so it keeps PBS's owner and mode.
+      set_secret() {
+        local config=$1 section=$2 key=$3 file=$4 encoding=$5 value tmp lock fd
+        value=$(< "$file")
+        if [ "$encoding" = base64 ]; then
+          value=$(printf '%s' "$value" | base64 -w0)
+        fi
+        lock="$(dirname "$config")/.$(basename "$config" .cfg).lck"
+        tmp=$(mktemp)
+        exec {fd}>>"$lock"
+        flock "$fd"
+        PBS_SECRET="$value" awk -v section="$section" -v key="$key" '
+          /^[^ \t]/ { inside = ($0 == section) }
+          inside && $1 == key { print "\t" key " " ENVIRON["PBS_SECRET"]; found = 1; next }
+          { print }
+          END { if (!found) exit 3 }
+        ' "$config" > "$tmp"
+        cat "$tmp" > "$config"
+        exec {fd}>&-
+        rm -f "$tmp"
+      }
+
+      failed=()
       ${lib.concatStringsSep "\n" reconcileBlocks}
+
+      if [ "''${#failed[@]}" -ne 0 ]; then
+        printf 'Not reconciled: %s\n' "''${failed[@]}" >&2
+        exit 1
+      fi
     '';
   };
 
@@ -329,9 +576,78 @@ in
       '';
       description = ''
         Sync jobs to reconcile on activation (`proxmox-backup-manager sync-job`).
-        Remote-backed jobs require their `remote` to already exist (remotes are not
-        managed by this module yet); set it via `settings.remote` /
-        `settings."remote-store"`.
+        Set the remote via `settings.remote` / `settings."remote-store"`; declare
+        it in {option}`ensureRemotes` or create it outside this module.
+      '';
+    };
+
+    ensureS3Endpoints = lib.mkOption {
+      type = lib.types.attrsOf s3EndpointModule;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          offsite = {
+            endpoint = "{{bucket}}.s3.{{region}}.amazonaws.com";
+            region = "eu-central-1";
+            accessKeyFile = "/run/secrets/pbs/s3-access-key";
+            secretKeyFile = "/run/secrets/pbs/s3-secret-key";
+          };
+        }
+      '';
+      description = ''
+        S3 endpoints to reconcile on activation (`proxmox-backup-manager s3
+        endpoint`). Reference one from a datastore with
+        `createSettings.backend = "type=s3,client=<id>,bucket=<bucket>"`.
+      '';
+    };
+
+    ensureRemotes = lib.mkOption {
+      type = lib.types.attrsOf remoteModule;
+      default = { };
+      example = lib.literalExpression ''
+        {
+          site-b = {
+            host = "pbs2.example.com";
+            authId = "sync@pbs!push";
+            passwordFile = "/run/secrets/pbs/site-b-token";
+            fingerprint = "64:d3:...:9f";
+          };
+        }
+      '';
+      description = "Remotes to reconcile on activation (`proxmox-backup-manager remote`).";
+    };
+
+    ensureAcl = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.submodule {
+          options = {
+            path = lib.mkOption {
+              type = lib.types.str;
+              example = "/datastore/main";
+              description = "ACL path.";
+            };
+            role = lib.mkOption {
+              type = lib.types.str;
+              example = "DatastoreBackup";
+              description = "Role granted on the path.";
+            };
+            authId = lib.mkOption {
+              type = lib.types.str;
+              example = "sync@pbs!push";
+              description = "User or API token receiving the role.";
+            };
+            propagate = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = "Whether the grant applies below the path.";
+            };
+          };
+        }
+      );
+      default = [ ];
+      description = ''
+        Grants to add on activation (`proxmox-backup-manager acl update`). Grants
+        that are not declared are left in place. The user or token must exist.
       '';
     };
   };
