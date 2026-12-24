@@ -1,24 +1,21 @@
 diff --git a/src/bin/proxmox-daily-update.rs b/src/bin/proxmox-daily-update.rs
-index 5977224..74a1baf 100644
+index 4a05b17e2..77e3f4648 100644
 --- a/src/bin/proxmox-daily-update.rs
 +++ b/src/bin/proxmox-daily-update.rs
-@@ -3,7 +3,6 @@ use serde_json::json;
- 
- use proxmox_notify::context::pbs::PBS_CONTEXT;
+@@ -3,5 +3,4 @@ use serde_json::json;
+
  use proxmox_router::{ApiHandler, RpcEnvironment, cli::*};
 -use proxmox_subscription::SubscriptionStatus;
- 
+
  use pbs_buildcfg::configdir;
- use proxmox_backup::api2;
-@@ -28,33 +27,12 @@ async fn do_update(rpcenv: &mut dyn RpcEnvironment) -> Result<(), Error> {
-     let method = &api2::node::subscription::API_METHOD_CHECK_SUBSCRIPTION;
+@@ -28,5 +27,5 @@ async fn do_update(rpcenv: &mut dyn RpcEnvironment) -> Result<(), Error> {
      match method.handler {
          ApiHandler::Sync(handler) => {
 -            if let Err(err) = (handler)(param.clone(), method, rpcenv) {
 +            if let Err(err) = (handler)(param, method, rpcenv) {
                  log::error!("Error checking subscription - {err}");
              }
-         }
+@@ -34,28 +33,4 @@ async fn do_update(rpcenv: &mut dyn RpcEnvironment) -> Result<(), Error> {
          _ => unreachable!(),
      }
 -    let notify = match api2::node::subscription::get_subscription(param, rpcenv) {
@@ -38,10 +35,41 @@ index 5977224..74a1baf 100644
 -            Err(err) => {
 -                log::error!("Error triggering apt database update - {err}");
 -            }
--            Ok(upid) => wait_for_local_worker(upid.as_str().unwrap()).await?,
+-            Ok(upid) => {
+-                wait_for_local_worker(upid.as_str().unwrap()).await?;
+-                prefetch_update_changelogs().await;
+-            }
 -        },
 -        _ => unreachable!(),
 -    };
- 
+
      if let Err(err) = check_acme_certificates(rpcenv).await {
-         log::error!("error checking certificates: {err}");
+@@ -68,28 +43,4 @@ async fn do_update(rpcenv: &mut dyn RpcEnvironment) -> Result<(), Error> {
+ }
+
+-/// Downloads the changelogs of the pending updates, so that showing them needs no downloads.
+-async fn prefetch_update_changelogs() {
+-    match tokio::task::spawn_blocking(api2::node::apt::prefetch_update_changelogs).await {
+-        Ok(Ok(Some(summary))) => {
+-            if summary.downloaded > 0 {
+-                log::info!(
+-                    "prefetched {} changelogs of pending updates",
+-                    summary.downloaded
+-                );
+-            }
+-            if summary.failed > 0 {
+-                log::warn!(
+-                    "could not prefetch {} changelogs of pending updates - {}",
+-                    summary.failed,
+-                    summary.error.unwrap_or_default(),
+-                );
+-            }
+-        }
+-        Ok(Ok(None)) => (),
+-        Ok(Err(err)) => log::error!("prefetching the changelogs of pending updates failed - {err}"),
+-        Err(err) => log::error!("prefetching the changelogs of pending updates failed - {err}"),
+-    }
+-}
+-
+ async fn check_acme_certificates(rpcenv: &mut dyn RpcEnvironment) -> Result<(), Error> {
+     let (config, _) = pbs_config::node::config()?;

@@ -12,23 +12,25 @@ Signed-off-by: Christoph Heiss <christoph@c8h4.io>
 Co-authored-by: Leon Hubrich <git@leon-hubrich.de>
 Assisted-by: Claude Sonnet 5 (claude-sonnet-5)
 ---
- Cargo.toml | 105 +++++++++++++++++++++++++++--------------------------
- 1 file changed, 53 insertions(+), 52 deletions(-)
+ Cargo.toml | 113 +++++++++++++++++++++++++++++++------------------------------
+ 1 file changed, 57 insertions(+), 56 deletions(-)
 
 diff --git a/Cargo.toml b/Cargo.toml
-index a886095..e760279 100644
+index 2c1aee12a..6aa4d3a7f 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -279,59 +279,60 @@ proxmox-rrd-api-types.workspace = true
+@@ -280,63 +280,64 @@ proxmox-rrd-api-types.workspace = true
  # Local path overrides
  # NOTE: You must run `cargo update` after changing this for it to take effect!
  [patch.crates-io]
 -#pbs-api-types = { path = "../proxmox/pbs-api-types" }
+-#proxmox-access-log = { path = "../proxmox/proxmox-access-log" }
 -#proxmox-acme = { path = "../proxmox/proxmox-acme" }
 -#proxmox-acme-api = { path = "../proxmox/proxmox-acme-api" }
 -#proxmox-api-macro = { path = "../proxmox/proxmox-api-macro" }
 -#proxmox-apt = { path = "../proxmox/proxmox-apt" }
 -#proxmox-apt-api-types = { path = "../proxmox/proxmox-apt-api-types" }
+-#proxmox-apt-history = { path = "../proxmox/proxmox-apt-history" }
 -#proxmox-async = { path = "../proxmox/proxmox-async" }
 -#proxmox-auth-api = { path = "../proxmox/proxmox-auth-api" }
 -#proxmox-base64 = { path = "../proxmox/proxmox-base64" }
@@ -36,6 +38,7 @@ index a886095..e760279 100644
 -#proxmox-compression = { path = "../proxmox/proxmox-compression" }
 -#proxmox-config-digest = { path = "../proxmox/proxmox-config-digest" }
 -#proxmox-daemon = { path = "../proxmox/proxmox-daemon" }
+-#proxmox-deb-changelog = { path = "../proxmox/proxmox-deb-changelog" }
 -#proxmox-docgen = { path = "../proxmox/proxmox-docgen" }
 -#proxmox-http = { path = "../proxmox/proxmox-http" }
 -#proxmox-http-error = { path = "../proxmox/proxmox-http-error" }
@@ -63,6 +66,7 @@ index a886095..e760279 100644
 -#proxmox-serde = { path = "../proxmox/proxmox-serde" }
 -#proxmox-shared-cache = { path = "../proxmox/proxmox-shared-cache" }
 -#proxmox-shared-memory = { path = "../proxmox/proxmox-shared-memory" }
+-#proxmox-simple-config = { path = "../proxmox/proxmox-simple-config" }
 -#proxmox-sortable-macro = { path = "../proxmox/proxmox-sortable-macro" }
 -#proxmox-subscription = { path = "../proxmox/proxmox-subscription" }
 -#proxmox-sys = { path = "../proxmox/proxmox-sys" }
@@ -73,11 +77,13 @@ index a886095..e760279 100644
 -#proxmox-uuid = { path = "../proxmox/proxmox-uuid" }
 -#proxmox-worker-task = { path = "../proxmox/proxmox-worker-task" }
 +pbs-api-types = { path = "../proxmox/pbs-api-types" }
++proxmox-access-log = { path = "../proxmox/proxmox-access-log" }
 +proxmox-acme = { path = "../proxmox/proxmox-acme" }
 +proxmox-acme-api = { path = "../proxmox/proxmox-acme-api" }
 +proxmox-api-macro = { path = "../proxmox/proxmox-api-macro" }
 +proxmox-apt = { path = "../proxmox/proxmox-apt" }
 +proxmox-apt-api-types = { path = "../proxmox/proxmox-apt-api-types" }
++proxmox-apt-history = { path = "../proxmox/proxmox-apt-history" }
 +proxmox-async = { path = "../proxmox/proxmox-async" }
 +proxmox-auth-api = { path = "../proxmox/proxmox-auth-api" }
 +proxmox-base64 = { path = "../proxmox/proxmox-base64" }
@@ -85,6 +91,7 @@ index a886095..e760279 100644
 +proxmox-compression = { path = "../proxmox/proxmox-compression" }
 +proxmox-config-digest = { path = "../proxmox/proxmox-config-digest" }
 +proxmox-daemon = { path = "../proxmox/proxmox-daemon" }
++proxmox-deb-changelog = { path = "../proxmox/proxmox-deb-changelog" }
 +proxmox-docgen = { path = "../proxmox/proxmox-docgen" }
 +proxmox-http = { path = "../proxmox/proxmox-http" }
 +proxmox-http-error = { path = "../proxmox/proxmox-http-error" }
@@ -112,6 +119,7 @@ index a886095..e760279 100644
 +proxmox-serde = { path = "../proxmox/proxmox-serde" }
 +proxmox-shared-cache = { path = "../proxmox/proxmox-shared-cache" }
 +proxmox-shared-memory = { path = "../proxmox/proxmox-shared-memory" }
++proxmox-simple-config = { path = "../proxmox/proxmox-simple-config" }
 +proxmox-sortable-macro = { path = "../proxmox/proxmox-sortable-macro" }
 +proxmox-subscription = { path = "../proxmox/proxmox-subscription" }
 +proxmox-sys = { path = "../proxmox/proxmox-sys" }
