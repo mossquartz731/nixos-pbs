@@ -1,17 +1,17 @@
 {
-  "version": "4.2.10",
+  "version": "4.2.16",
   "repos": {
     "proxmox-backup": {
       "url": "git://git.proxmox.com/git/proxmox-backup.git",
       "name": "proxmox-backup",
-      "rev": "1df6dff9c0acdd11386245502b2c7aeed2f440dd",
-      "hash": "sha256-2JFWOOrqykofAcRAq8k7YdAHX1Ha692rNIKEb8H3Ins="
+      "rev": "3658e48486c8f1d3a811c8c7b14f3815714758b9",
+      "hash": "sha256-nPzqbc2vrW4Yq/KaScsxYSd6E9z1uS6yaKsx3GSZTDI="
     },
     "proxmox": {
       "url": "git://git.proxmox.com/git/proxmox.git",
       "name": "proxmox",
-      "rev": "17d7f43dbca69d622bee07a93626ae1e741f7109",
-      "hash": "sha256-IKqiMd51hhZ0GHpBvK3rMSdnVoheNyPN2GwncgvLOIQ="
+      "rev": "d3875b944530d567d7a214345a7af3d246a62f7e",
+      "hash": "sha256-L80fxO68Ob9fjtay39xAmc7s60GnOP3gkTIY2e9K9i0="
     },
     "proxmox-fuse": {
       "url": "git://git.proxmox.com/git/proxmox-fuse.git",
@@ -35,8 +35,8 @@
   "webAssets": {
     "proxmox-backup-docs": {
       "source": "proxmox",
-      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/proxmox-backup-docs_4.2.10-1_all.deb",
-      "hash": "sha256-+3RA6O3SKr4TGLT7EkhVbr7MPw9Vv+AmAzIz9fzIFeI="
+      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/proxmox-backup-docs_4.2.16-3_all.deb",
+      "hash": "sha256-cn+0+A0qGrXH3+qfZyA1JcGu/RaW0H4NW5L921xFb8Y="
     },
     "libjs-extjs": {
       "source": "proxmox",
@@ -45,13 +45,13 @@
     },
     "proxmox-widget-toolkit": {
       "source": "proxmox",
-      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/proxmox-widget-toolkit_5.2.12_all.deb",
-      "hash": "sha256-hhba3rvaqoV9Zup4pNHuUq7o9uKk3d/2jgJD5NCc6VE="
+      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/proxmox-widget-toolkit_5.2.24_all.deb",
+      "hash": "sha256-O4dGOJm+iRSp5TYZbBhpJEBUIYLztsEukDPlbmh2gkc="
     },
     "pve-xtermjs": {
       "source": "proxmox",
-      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/pve-xtermjs_6.0.0-3_all.deb",
-      "hash": "sha256-GYnv3Kncr+tTNFgz2O2eOi73dCdwzQIjuOW518XalcQ="
+      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/pve-xtermjs_6.0.0-4_all.deb",
+      "hash": "sha256-OxKwMRehWTtq4df5TkIIbVHYMda1XosBRQta/H8sgtc="
     },
     "libjs-qrcodejs": {
       "source": "proxmox",
@@ -60,8 +60,8 @@
     },
     "pbs-i18n": {
       "source": "proxmox",
-      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/pbs-i18n_3.11.0_all.deb",
-      "hash": "sha256-zPc1ACKaGHiywPcO+m1MYe0Xx6pkYOM5zGg24G+YPgA="
+      "url": "http://download.proxmox.com/debian/pbs/dists/trixie/pbs-no-subscription/binary-amd64/pbs-i18n_3.12.3_all.deb",
+      "hash": "sha256-B8opiVXsKLnXpyV2SQ1VnGHxxb88QjBmda2N3JdeyGo="
     },
     "fonts-font-awesome": {
       "source": "debian",
