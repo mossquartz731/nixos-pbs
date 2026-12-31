@@ -18,13 +18,13 @@
         "aarch64-linux"
       ];
 
-      # Revision of this packaging repo, surfaced on the PBS dashboard.
-      # Clean tree -> self.rev; dirty tree -> self.dirtyRev; neither -> null.
-      revision = self.rev or self.dirtyRev or null;
+      # Fork-only: upstream puts self.rev here, for the PBS dashboard. That makes
+      # every commit a new package, so a CI-only change recompiles all of PBS.
+      revision = null;
     in
     {
-      # Base overlay (overlay.nix) with this repo's revision injected, so the
-      # dashboard shows the nixos-pbs commit a consumer pinned.
+      # Base overlay (overlay.nix) with the revision above; the dashboard shows
+      # "unknown" for null.
       overlays.default = nixpkgs.lib.composeExtensions (import ./overlay.nix) (
         final: prev: {
           proxmox-backup-server = prev.proxmox-backup-server.override { inherit revision; };
