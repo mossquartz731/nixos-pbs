@@ -11,21 +11,22 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: follow-releases
 
 jobs:
-  update:
+  # Consumers run what this cache signs as root, so only reviewed code on main gets the token.
+  publish:
+    if: github.event_name == 'push'
+    environment: cachix
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      # The branch-only Git publisher uses checkout's runner-temp credentials.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # zizmor: ignore[artipacked]
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Enable KVM
         run: |
@@ -47,7 +48,45 @@ jobs:
           name: homelab-packages
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      # Push and manual builds must test and cache the selected Git revision.
+      - name: Build and run the VM test
+        run: |
+          nix build --print-build-logs .#packages.x86_64-linux.proxmox-backup-server-fhs
+          nix build --print-build-logs .#checks.x86_64-linux.integration
+
+  # Runs unreviewed upstream code, so it reads the cache and never writes it.
+  update:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: write
+    steps:
+      # The branch-only Git publisher uses checkout's runner-temp credentials.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # zizmor: ignore[artipacked]
+        with:
+          fetch-depth: 0
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://awildleon-nixos-pbs.cachix.org
+            extra-trusted-public-keys = awildleon-nixos-pbs.cachix.org-1:4kEEBSONGJ0F7Ita/3ZRcTWaR6M7YHXhltJaoEYl3ew=
+
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: homelab-packages
+          skipPush: true
+
+      # A manual build must test the selected Git revision.
       - name: Merge upstream
         if: github.event_name == 'schedule'
         run: |
@@ -72,7 +111,7 @@ jobs:
           git add -A
           git diff --cached --quiet || git commit -m "Update PBS to ${version}"
 
-      # A push or manual run always builds, to prove fork-only changes such as the patch.
+      # A manual run always builds, to prove fork-only changes such as the patch.
       - name: Build and run the VM test
         id: build
         run: |
