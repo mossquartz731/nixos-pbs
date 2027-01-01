@@ -93,13 +93,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch https://github.com/AWildLeon/nixos-pbs.git main
-          if ! git merge --no-edit FETCH_HEAD; then
+          if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            git merge --no-commit --no-ff FETCH_HEAD || true
+            pkg=pkgs/proxmox-backup-server
+            ours="$(git show "HEAD:$pkg/sources.json" | jq -r .version)"
+            theirs="$(git show "FETCH_HEAD:$pkg/sources.json" | jq -r .version)"
+            side=HEAD
+            [ "$(printf '%s\n' "$ours" "$theirs" | sort -V | tail -n 1)" = "$ours" ] || side=FETCH_HEAD
+            # These three describe one PBS release, so all of them come from the side with the newer one.
+            git restore --source="$side" --staged --worktree -- "$pkg/Cargo.lock" "$pkg/sources.json" \
+              "$pkg/0001-cargo-re-route-dependencies-not-available-on-crates..patch"
             git restore --source=HEAD --staged --worktree -- flake.lock
-            # The reroute patch matches one PBS release, so it follows upstream with the other two.
-            generated="pkgs/proxmox-backup-server/Cargo.lock pkgs/proxmox-backup-server/sources.json pkgs/proxmox-backup-server/0001-cargo-re-route-dependencies-not-available-on-crates..patch"
-            for path in $(git diff --name-only --diff-filter=U); do
-              case " $generated " in *" $path "*) git checkout --theirs -- "$path" && git add "$path" ;; *) exit 1 ;; esac
-            done
+            # Any other conflict stops here.
             git commit --no-edit
           fi
 
@@ -109,6 +114,11 @@ jobs:
           nix run --no-write-lock-file .#update
           version="$(jq -r .version pkgs/proxmox-backup-server/sources.json)"
           git add -A
+          # Any change rebuilds PBS anyway, so take the current stable libraries with it.
+          if ! git diff --cached --quiet || [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            nix flake update nixpkgs
+            git add -A
+          fi
           git diff --cached --quiet || git commit -m "Update PBS to ${version}"
 
       # A manual run always builds, to prove fork-only changes such as the patch.
